@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+build/
+dist/
+*.spec
+assets/icon.ico
+assets/icon.icns
+.DS_Store
+assets/icon.png
+tests/
