@@ -62,7 +62,7 @@ jobs:
   macos:
     needs: version
     if: needs.version.outputs.build == 'true'
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - name: Install python.org Python (universal2, runs on Apple Silicon and Intel)
