@@ -1,0 +1,598 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IPTV Explorer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&family=Noto+Sans+Arabic:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a calm control-room desktop tool; status first, no decoration.
+   IDEA: a broadcast operator's console: one connection lamp, a catalogue table, a transfer queue.
+   PICTURE: the working explorer table + queue are the picture; the single-connection lamp is the hero readout.
+   COLOUR and TYPE: steel panel, black ink, white panes, alarm red only for the one live connection; Inter Tight + Inter.
+   LAYOUT: sidebar (connection, server) | explorer over download queue; stacks below 900px. */
+:root{color-scheme:light dark;--bg:light-dark(#d5dbe0,#16191c);--pane:light-dark(#fff,#1e2226);--pane2:light-dark(#eef1f3,#252a2f);--ink:light-dark(#0b0c0d,#e8ecef);--mute:light-dark(#56606a,#98a2ab);--line:light-dark(#c4cbd1,#30363c);--red:#e8251a;--ok:light-dark(#0f7a57,#43c592);--warn:light-dark(#9a5800,#f1a640);--blue:light-dark(#1b5fae,#79b0f0)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 Inter,"Noto Sans Arabic",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Inter Tight",Inter,sans-serif;margin:0;line-height:1.1}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;border:1px solid var(--line);background:var(--pane);border-radius:6px;padding:7px 12px;min-height:34px}
+button:hover:not(:disabled){border-color:var(--ink)}button:disabled{opacity:.45;cursor:not-allowed}
+button.pri{background:var(--ink);color:var(--pane);border-color:var(--ink)}button.red{background:var(--red);color:#fff;border-color:var(--red)}
+input,select{border:1px solid var(--line);background:var(--pane);border-radius:6px;padding:7px 9px;min-height:34px;width:100%;font-size:16px}
+@media(min-width:900px){input,select{font-size:14px}}
+:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+[hidden]{display:none!important}#connDot{box-shadow:none}
+.mute{color:var(--mute)}.small{font-size:12.5px}.num{font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.top{display:flex;align-items:center;gap:14px;padding:10px 16px;background:var(--ink);color:var(--bg);flex-wrap:wrap}
+.top h1{font-size:19px;color:#fff}
+.mode{font-size:12.5px;border:1px solid #ffffff40;border-radius:20px;padding:3px 10px;color:#dfe5ea}
+.lamp{margin-left:auto;display:flex;align-items:center;gap:10px;background:#ffffff12;border-radius:8px;padding:6px 12px;color:#fff}
+.dot{width:12px;height:12px;border-radius:50%;background:#5b646c;flex:none}.dot.on{background:var(--red);box-shadow:0 0 0 4px #e8251a40}
+.lamp b{font:700 20px "Inter Tight";font-variant-numeric:tabular-nums}
+.app{display:grid;grid-template-columns:330px minmax(0,1fr);gap:12px;padding:12px;height:calc(100vh - 56px)}
+.side{display:flex;flex-direction:column;gap:12px;overflow:auto}
+.card{background:var(--pane);border:1px solid var(--line);border-radius:10px;padding:14px}
+.card h2{font-size:15px;margin-bottom:10px}
+.tabs{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:12px}
+.tabs button{padding:5px 10px;min-height:30px;border-radius:20px;font-size:13px}
+.tabs button[aria-selected=true]{background:var(--ink);color:var(--pane);border-color:var(--ink)}
+label{display:block;font-size:12.5px;color:var(--mute);margin:8px 0 3px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.status{display:flex;align-items:center;gap:8px;font-weight:600;margin:10px 0 0}
+.note{font-size:12.5px;padding:9px 10px;border-radius:7px;background:var(--pane2);margin-top:10px;border-left:3px solid var(--line)}
+.note.err{border-left-color:var(--red)}.note.okk{border-left-color:var(--ok)}.note.wrn{border-left-color:var(--warn)}
+dl{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:0;font-size:13px}dt{color:var(--mute)}dd{margin:0;overflow-wrap:anywhere}
+.main{display:grid;grid-template-rows:minmax(0,1.25fr) minmax(0,1fr);gap:12px;min-height:0}
+</style>
+<header class="top">
+  <h1>IPTV Explorer</h1>
+  <span class="mode" id="modeBadge">Starting…</span>
+  <span class="small" id="verTag" style="color:#c9d1d8" hidden></span>
+  <button id="btnUpdate" hidden style="background:transparent;color:#fff;border-color:#ffffff50;min-height:30px;padding:4px 10px">Update</button>
+  <button id="btnQuit" hidden style="background:transparent;color:#fff;border-color:#ffffff50;min-height:30px;padding:4px 10px">Quit</button>
+  <span class="small" id="updMsg" style="color:#ffd27a" role="status"></span>
+  <div class="lamp" title="Upstream connections to the IPTV server opened by this app right now (limit 1)">
+    <span class="dot" id="lampDot"></span><span>Upstream</span><b id="lampNum">0/1</b><span class="small" id="lampWhat" style="color:#c9d1d8">idle</span>
+  </div>
+</header>
+<div class="app">
+<aside class="side">
+  <section class="card" aria-labelledby="connH">
+    <h2 id="connH">Connection</h2>
+    <div class="tabs" role="tablist" id="connTabs">
+      <button role="tab" data-t="xtream">Xtream Codes</button>
+      <button role="tab" data-t="m3u_url">M3U URL</button>
+      <button role="tab" data-t="m3u_file">M3U file</button>
+      <button role="tab" data-t="demo">Demo</button>
+    </div>
+    <form id="connForm" autocomplete="off">
+      <div data-for="xtream">
+        <label for="fServer">Server URL</label><input id="fServer" placeholder="http://example.com:8080" inputmode="url">
+        <label for="fUser">Username</label><input id="fUser" autocomplete="off">
+        <label for="fPass">Password</label><input id="fPass" type="password" autocomplete="off">
+      </div>
+      <div data-for="m3u_url"><label for="fM3u">Playlist URL</label><input id="fM3u" placeholder="http://example.com/get.php?…&type=m3u_plus" inputmode="url"></div>
+      <div data-for="m3u_file"><label for="fFile">Playlist file (.m3u / .m3u8)</label><input id="fFile" type="file" accept=".m3u,.m3u8,audio/x-mpegurl,text/plain"></div>
+      <div data-for="demo"><p class="small mute" style="margin:0">Sample catalogue with English and Arabic titles. Downloads and playback are simulated, and nothing goes over the network.</p></div>
+      <div data-for="xtream m3u_url" id="saveRow" class="row" style="margin-top:10px"><label style="display:flex;gap:6px;align-items:center;margin:0;color:var(--ink)"><input type="checkbox" id="fRemember" checked style="width:17px;height:17px;min-height:0"> Remember this server</label><input id="fSaveName" placeholder="Name (optional)" style="flex:1 1 140px"></div>
+      <div class="row" style="margin-top:12px">
+        <button class="pri" id="btnConnect" type="submit">Connect</button>
+        <button id="btnDisconnect" type="button">Disconnect</button>
+        <button id="btnTest" type="button" hidden>Test browser access</button>
+      </div>
+    </form>
+    <div class="status"><span class="dot" id="connDot"></span><span id="connText">Not connected</span></div>
+    <div id="connMsg"></div>
+  </section>
+  <section class="card" aria-labelledby="profH"><h2 id="profH">Saved servers</h2><div id="profiles" class="small mute"></div></section>
+  <section class="card" aria-labelledby="infoH"><h2 id="infoH">Server information</h2><div id="info" class="small mute">Connect to see account status, expiry and connection limits.</div></section>
+  <section class="card small" aria-labelledby="capH"><h2 id="capH">What works here</h2><ul id="caps" style="margin:0;padding-left:18px"></ul></section>
+</aside>
+<main class="main">
+<style>
+.explorer{display:flex;flex-direction:column;min-height:0;padding:0;overflow:hidden}
+.ebar{display:flex;gap:8px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.ebar .tabs{margin:0}
+.ebar input[type=search]{flex:1 1 220px;width:auto}.ebar select{width:auto;flex:0 1 220px}
+.tablewrap{overflow:auto;flex:1;min-height:0}
+table{border-collapse:collapse;width:100%}
+th{position:sticky;top:0;background:var(--pane2);text-align:left;font-weight:600;font-size:12.5px;color:var(--mute);padding:7px 8px;border-bottom:1px solid var(--line);z-index:1}
+td{padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:middle}
+tr.sel td{background:var(--pane2)}
+td.cb,th.cb{width:34px;text-align:center}input[type=checkbox]{width:17px;height:17px;min-height:0;accent-color:var(--ink)}
+.exp{border:0;background:none;padding:0 4px;min-height:0;font-size:13px;width:22px}.exp.pl{color:var(--red);font-size:11px;margin-right:4px}
+.tag{font-size:11.5px;border:1px solid var(--line);border-radius:4px;padding:1px 6px;white-space:nowrap}
+.tag.movie{color:var(--blue)}.tag.series{color:var(--ok)}.tag.live{color:var(--red)}.tag.episode{color:var(--warn)}
+tr.season td{background:var(--pane2);font-weight:600;font-size:13px}
+tr.ep td:nth-child(2){padding-left:44px}
+.abar{display:flex;gap:8px;align-items:center;padding:9px 12px;border-top:1px solid var(--line);flex-wrap:wrap;background:var(--pane2)}
+.more{display:block;margin:10px auto}
+[dir=auto]{unicode-bidi:plaintext}
+</style>
+<section class="card explorer" aria-label="Explorer">
+  <div class="ebar">
+    <div class="tabs" role="tablist" id="typeTabs"></div>
+    <input type="search" id="q" placeholder="Search titles — English or Arabic / ابحث بالعربية" aria-label="Search titles">
+    <select id="cat" aria-label="Category"></select>
+  </div>
+  <div class="tablewrap" id="tw">
+    <table><thead><tr><th class="cb"><input type="checkbox" id="selAll" aria-label="Select all shown"></th><th>Title</th><th>Type</th><th>Category</th><th class="num">Year</th><th>Format</th></tr></thead><tbody id="tb"></tbody></table>
+    <div id="empty" class="mute" style="padding:30px;text-align:center" hidden></div>
+  </div>
+  <div class="abar">
+    <span id="selCount" class="small" style="min-width:90px">0 selected</span>
+    <button id="btnQueue" class="pri">Add to download queue</button>
+    <button id="btnPlay">Play / preview</button>
+    <button id="btnCopy">Copy links</button>
+    <button id="btnCopyLocal" title="Links through the companion: no credentials, single connection enforced">Copy safe local links</button>
+    <button id="btnCsv">Export results to CSV</button>
+    <button id="btnClear">Clear selection</button>
+    <span id="actMsg" class="small mute"></span>
+  </div>
+</section>
+<style>
+.dl{display:flex;flex-direction:column;min-height:0;padding:0;overflow:hidden}
+.dlbar{display:flex;gap:8px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.dlbar h2{font-size:15px;margin-right:6px}
+.dlbar input{width:auto;flex:1 1 200px}.dlbar select{width:auto}
+.bar{height:8px;background:var(--pane2);border-radius:4px;overflow:hidden;min-width:90px}.bar i{display:block;height:100%;background:var(--ink)}
+.st{font-size:12px;font-weight:600;white-space:nowrap}.st.downloading,.st.connecting{color:var(--red)}.st.done{color:var(--ok)}.st.error{color:var(--red)}.st.paused,.st.waiting{color:var(--warn)}
+.acts{display:flex;gap:4px;flex-wrap:nowrap}.acts button{padding:3px 8px;min-height:28px;font-size:12.5px}
+.player{position:fixed;right:16px;top:64px;width:min(460px,calc(100vw - 32px));max-height:calc(100vh - 80px);overflow:auto;background:var(--pane);border:1px solid var(--line);border-radius:12px;box-shadow:0 18px 50px #0006;z-index:20;padding:12px}
+.player video,.player canvas{width:100%;aspect-ratio:16/9;background:#000;border-radius:8px;display:block}
+@media(max-width:900px){.app{grid-template-columns:1fr;height:auto}.main{grid-template-rows:auto auto}.tablewrap{max-height:70vh}.dl .tablewrap{max-height:60vh}}
+</style>
+<section class="card dl" aria-label="Download manager">
+  <div class="dlbar">
+    <h2>Downloads</h2>
+    <span class="small mute" id="qSummary"></span>
+    <button id="qPause">Pause all</button><button id="qResume">Resume all</button><button id="qClear">Clear finished</button>
+  </div>
+  <div class="dlbar small">
+    <label for="fFolder" style="margin:0">Folder</label><input id="fFolder" placeholder="Downloads/IPTV">
+    <button id="btnFolderSave">Set</button><button id="btnFolderPick">Choose…</button>
+    <label for="fAfter" style="margin:0 0 0 8px">When queue finishes</label>
+    <select id="fAfter"><option value="none">Do nothing</option><option value="sleep">Sleep the computer</option><option value="shutdown">Shut down in 60 s (Windows)</option></select>
+  </div>
+  <div class="tablewrap">
+    <table class="stack"><thead><tr><th>#</th><th>File</th><th>Status</th><th>Progress</th><th class="num">Downloaded / size</th><th class="num">Speed</th><th class="num">ETA</th><th class="num">Conn.</th><th>Actions</th></tr></thead><tbody id="qb"></tbody></table>
+    <div id="qEmpty" class="mute small" style="padding:18px;text-align:center">Queue is empty. Select movies or episodes and press “Add to download queue”. Items download one at a time, in order.</div>
+  </div>
+</section>
+</main>
+</div>
+<div id="ctx" role="menu" hidden style="position:fixed;z-index:30;background:var(--pane);border:1px solid var(--line);border-radius:8px;box-shadow:0 10px 30px #0005;padding:4px;min-width:220px"><button role="menuitem" id="ctxPreview" style="width:100%;text-align:left;border:0">▶ Preview downloaded part</button><button role="menuitem" id="ctxPause" style="width:100%;text-align:left;border:0">Pause / resume</button></div>
+<div class="player" id="player" hidden role="dialog" aria-label="Player">
+  <div class="row" id="pHead" title="Drag to move" style="justify-content:space-between;margin-bottom:8px;cursor:move;touch-action:none"><h3 id="pTitle" style="font-size:15px" dir="auto">Player</h3><span class="small mute" id="pState"></span></div>
+  <video id="pVideo" controls playsinline hidden></video><canvas id="pCanvas" width="640" height="360" hidden></canvas>
+  <div class="row" id="pSeekRow" hidden style="margin-top:8px;flex-wrap:nowrap"><span class="small num" id="pPos">0:00</span><input type="range" id="pSeek" min="0" max="100" step="1" value="0" aria-label="Seek" style="flex:1;padding:0;min-height:24px"><span class="small num" id="pDur">0:00</span></div>
+  <div id="pMsg" class="note" hidden></div>
+  <div class="row" style="margin-top:10px"><button class="red" id="pStop">Stop playback &amp; release connection</button><button id="pVlc">Open in VLC</button><button id="pCopy">Copy local link</button></div>
+</div>
+<script>
+{
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtB=b=>{if(!b)return'—';const u=['B','KB','MB','GB','TB'];let i=0;while(b>=1024&&i<4){b/=1024;i++}return b.toFixed(i>1?1:0)+' '+u[i]};
+const fmtT=s=>s==null||!isFinite(s)?'—':s<60?s+'s':s<3600?Math.floor(s/60)+'m '+String(s%60).padStart(2,'0')+'s':Math.floor(s/3600)+'h '+String(Math.floor(s%3600/60)).padStart(2,'0')+'m';
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const CH=c=>String.fromCharCode(c);
+const RE_MARKS=new RegExp('['+CH(0x300)+'-'+CH(0x36f)+']','g'),RE_TASHKEEL=new RegExp('['+CH(0x64b)+'-'+CH(0x65f)+CH(0x670)+CH(0x640)+']','g'),RE_AR=new RegExp('['+CH(0x600)+'-'+CH(0x6ff)+']');
+// English + Arabic search normalisation
+const norm=s=>String(s||'').normalize('NFKD').toLowerCase()
+  .replace(RE_MARKS,'').replace(RE_TASHKEEL,'')
+  .replace(/[أإآٱ]/g,'ا').replace(/ى/g,'ي').replace(/ة/g,'ه').replace(/ؤ/g,'و').replace(/ئ/g,'ي')
+  .replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[۰-۹]/g,d=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(d))
+  .replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+const maskUrl=u=>String(u).replace(/\/(live|movie|series|timeshift)\/[^/]+\/[^/]+\//,'/$1/{USERNAME}/{PASSWORD}/')
+  .replace(/([?&](?:username|user)=)[^&]*/gi,'$1{USERNAME}').replace(/([?&](?:password|pass|token)=)[^&]*/gi,'$1{PASSWORD}');
+
+// ---------- M3U parsing (browser side, for local files in the artifact) ----------
+const SE=/^(.*?)[\s._\-]*S(\d{1,2})[\s._\-]*E(\d{1,3})\b/i;
+function parseM3U(text){
+  const raw=[];let cur=null;
+  for(const l0 of text.split(/\r?\n/)){const l=l0.trim();if(!l)continue;
+    if(/^#EXTINF/i.test(l)){const attrs={};for(const m of l.matchAll(/([\w-]+)="([^"]*)"/g))attrs[m[1]]=m[2];
+      const q=l.lastIndexOf('"'),c=l.indexOf(',',q>=0?q:0);cur={name:(c>=0?l.slice(c+1).trim():'')||attrs['tvg-name']||'Untitled',cat:attrs['group-title']||'Uncategorized'}}
+    else if(!l.startsWith('#')){cur=cur||{name:l.split('/').pop(),cat:'Uncategorized'};cur.url=l;raw.push(cur);cur=null}}
+  if(!raw.length)throw new Error('No playable entries found. Is this an M3U playlist?');
+  const items=[],series=new Map(),eps={};
+  raw.forEach((it,i)=>{let path='',ext='';try{path=new URL(it.url).pathname.toLowerCase()}catch{path=it.url.toLowerCase()}
+    const m2=path.match(/\.([a-z0-9]{2,5})$/);ext=m2?m2[1]:'';const m=it.name.match(SE);
+    if(path.includes('/series/')||m){const sn=(m?m[1].replace(/[\s\-._]+$/,''):it.name)||it.name;
+      if(!series.has(sn)){series.set(sn,{id:'s-u'+series.size,type:'series',name:sn,cat:it.cat});eps['s-u'+(series.size-1)]=[]}
+      const s=series.get(sn),list=eps[s.id];list.push({id:'e-u'+i,type:'episode',name:it.name,cat:it.cat,url:it.url,ext:ext||'mp4',season:m?+m[2]:1,episode:m?+m[3]:list.length+1,series:sn});return}
+    const t=(path.includes('/movie/')||['mp4','mkv','avi','mov','m4v','webm'].includes(ext))?'movie':'live';
+    items.push({id:(t==='movie'?'m':'l')+'-u'+i,type:t,name:it.name,cat:it.cat,url:it.url,ext:ext||(t==='live'?'ts':'mp4')})});
+  for(const s of series.values())items.push(s);
+  const seasons={};for(const[id,list]of Object.entries(eps)){list.sort((a,b)=>a.season-b.season||a.episode-b.episode);const g={};
+    for(const e of list)(g[e.season]=g[e.season]||[]).push(e);seasons[id]=Object.keys(g).sort((a,b)=>a-b).map(n=>({season:+n,episodes:g[n]}))}
+  return{items,seasons};
+}
+function catsOf(items){const seen=new Set(),out=[];for(const it of items){const k=it.type+'|'+it.cat;if(!seen.has(k)){seen.add(k);out.push({type:it.type,name:it.cat})}}return out}
+
+// ---------- Backends ----------
+class CompanionBackend{
+  constructor(token){this.token=token;this.kind='companion'}
+  caps(c){return{connect:true,download:true,play:true,localPreview:true,localLinks:true,profiles:true,folder:true,afterQueue:!!c?.after_queue,picker:!!c?.folder_picker,vlc:!!c?.vlc,ffmpeg:!!c?.ffmpeg}}
+  async req(path,body,method){const r=await fetch(path,{method:method||(body?'POST':'GET'),headers:{'X-Token':this.token,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,cache:'no-store'});
+    let j;try{j=await r.json()}catch{throw new Error('Companion returned an unexpected answer (HTTP '+r.status+')')}
+    if(!r.ok)throw new Error(j.error||('HTTP '+r.status));return j}
+  connect(p){return this.req('/api/connect',p)}
+  disconnect(){return this.req('/api/disconnect',{})}
+  catalog(){return this.req('/api/catalog')}
+  series(id){return this.req('/api/series?id='+encodeURIComponent(id)).then(r=>r.seasons)}
+  links(ids,kind){return this.req('/api/links',{ids,kind}).then(r=>r.links)}
+  queueAdd(ids){return this.req('/api/queue/add',{ids})}
+  queueAction(job,action){return this.req('/api/queue/action',{job,action})}
+  queueAll(action){return this.req('/api/queue/all',{action})}
+  state(){return this.req('/api/state')}
+  play(id,external){return this.req('/api/play',{id,external})}
+  stopPlay(){return this.req('/api/play/stop',{})}
+  localPreview(job){return this.req('/api/local/preview',{job})}
+  localStop(){return this.req('/api/local/stop',{})}
+  settings(s){return this.req('/api/settings',s)}
+  pickFolder(){return this.req('/api/pick-folder',{})}
+  profiles(){return this.req('/api/profiles')}
+  saveProfile(p){return this.req('/api/profiles',p)}
+  deleteProfile(n){return this.req('/api/profiles?name='+encodeURIComponent(n),null,'DELETE')}
+}
+
+// Browser-only backend: demo data (simulated, single-connection rules applied) or a local M3U file (browse only).
+class LocalBackend{
+  constructor(){this.kind='local';this.reset()}
+  reset(){this.mode=null;this.items=[];this.seasons={};this.jobs=[];this.n=0;this.holder=null;this.apiUntil=0;this.playing=null;this.maxOpen=0;this.running=true;this.info=null;this.folder='Downloads\\IPTV (simulated)'}
+  caps(){const d=this.mode==='demo';return{connect:false,download:d,play:d,localLinks:false,profiles:false,folder:d,afterQueue:false,picker:false,vlc:false,simulated:d}}
+  async connect(p){
+    this.reset();
+    if(p.type==='demo'){this.mode='demo';Object.assign(this,demoData());this.info={type:'Demo (sample data)',server:'demo.invalid',status:'Active',expiry:'2027-06-30 00:00 UTC',trial:false,active_connections:0,max_connections:1,formats:['ts','m3u8'],server_timezone:'Asia/Beirut'};
+      this.timer=setInterval(()=>this.tick(),250);return{info:this.info}}
+    if(p.type==='m3u_text'){const r=parseM3U(p.text);this.mode='file';this.items=r.items;this.seasons=r.seasons;
+      this.info={type:'Local M3U file',server:p.name,status:'Playlist loaded',note:'M3U playlists do not report account status, expiry or connection limits.'};return{info:this.info}}
+    throw new Error('This page cannot open network connections (sandbox policy). Use the companion app for Xtream and M3U URLs.')}
+  async disconnect(){clearInterval(this.timer);this.reset();return{ok:true}}
+  async catalog(){return{items:this.items.map(({url,...r})=>r),categories:catsOf(this.items)}}
+  async series(id){if(this.mode==='demo'){await this.api(id)}return(this.seasons[id]||[]).map(s=>({season:s.season,episodes:s.episodes.map(({url,...e})=>e)}))}
+  async api(label){ // simulated catalogue request: borrows the single connection, pausing a download
+    if(this.playing)throw new Error('The single connection is busy (playback). Stop playback first.');
+    const d=this.jobs.find(j=>j.status==='downloading');if(d){d.status='queued';d.note='Paused: connection lent to a catalog request; will resume';d.speed=0}
+    this.holder={kind:'api',label};await sleep(450);this.holder=null;this.apiUntil=Date.now()+250}
+  find(id){for(const it of this.items)if(it.id===id)return it;for(const ss of Object.values(this.seasons))for(const s of ss)for(const e of s.episodes)if(e.id===id)return e}
+  async links(ids){return ids.map(i=>this.find(i)).filter(x=>x&&x.url).map(x=>x.url)}
+  async queueAdd(ids){let a=0;const busy=new Set(this.jobs.filter(j=>!['done','error'].includes(j.status)).map(j=>j.item_id));
+    for(const id of ids){const it=this.find(id);if(!it||busy.has(id)||!['movie','episode'].includes(it.type))continue;
+      const name=it.type==='episode'?`${it.series} - S${String(it.season).padStart(2,'0')}E${String(it.episode).padStart(2,'0')} - ${it.name}`:it.name;
+      this.jobs.push({id:++this.n,item_id:id,name,file:(it.type==='episode'?it.series+'\\':'')+name+'.'+(it.ext||'mp4'),status:'queued',note:'',error:'',size:0,done:0,speed:0,eta:null,connections:0,total:(150+Math.random()*450)*1048576});a++}
+    return{added:a}}
+  async queueAction(id,act){const j=this.jobs.find(x=>x.id===id);if(!j)throw new Error('Unknown download');
+    if(act==='pause'){if(['downloading','queued','waiting'].includes(j.status)){j.status='paused';j.speed=0;j.connections=0}}
+    else if(act==='resume'||act==='retry'){if(['paused','error','waiting'].includes(j.status)){j.status='queued';j.error=''}this.running=true}
+    else if(act==='redownload'){Object.assign(j,{status:'queued',done:0,size:0,error:'',note:''})}
+    else if(act==='remove'){this.jobs=this.jobs.filter(x=>x!==j)}return{ok:true}}
+  async queueAll(act){if(act==='pause'){this.running=false;for(const j of this.jobs)if(['downloading','queued','waiting'].includes(j.status)){j.status='paused';j.speed=0;j.connections=0}}
+    if(act==='resume'){this.running=true;for(const j of this.jobs)if(['paused','waiting'].includes(j.status))j.status='queued'}
+    if(act==='clear_done')this.jobs=this.jobs.filter(j=>j.status!=='done');return{ok:true}}
+  tick(){const now=Date.now();
+    if(this.playing){for(const j of this.jobs)if(['queued','downloading','waiting'].includes(j.status)){if(j.status==='downloading'){j.speed=0;j.connections=0}j.status='waiting';j.note='Waiting: playback is using your one connection. Downloads start after you stop playback.'}return}
+    if(this.holder||now<this.apiUntil||!this.running)return;
+    let j=this.jobs.find(x=>x.status==='downloading')||this.jobs.find(x=>x.status==='queued');if(!j)return;
+    if(j.status==='queued'){j.status='downloading';j.size=j.total;j.connections=1;j.note=j.done?'Resumed':''}
+    const sp=(14+Math.random()*10)*1048576;j.speed=j.speed?0.7*j.speed+0.3*sp:sp;j.done=Math.min(j.size,j.done+j.speed/4);j.eta=Math.round((j.size-j.done)/j.speed);
+    if(j.done>=j.size){j.status='done';j.speed=0;j.connections=0;j.eta=null;j.note=''}}
+  async state(){const d=this.jobs.find(j=>j.status==='downloading');const holder=this.holder||(this.playing?{kind:'play',label:this.playing}:d?{kind:'download',label:d.name}:null);
+    const open=holder?1:0;this.maxOpen=Math.max(this.maxOpen,open);
+    return{connected:!!this.mode,info:this.info,gate:{holder,open,max_open:this.maxOpen},player:{active:!!this.playing,item:this.playing},
+      queue:{running:this.running,jobs:this.jobs.map(({total,...j})=>j)},settings:{folder:this.folder,after_queue:'none'},caps:null}}
+  async play(id){const it=this.find(id);if(!it||it.type==='series')throw new Error('Pick a movie, an episode or a live channel');if(this.jobs.some(j=>j.status==='downloading'))throw new Error('A download is using your one connection, so preview is blocked. Press “Pause all” in Downloads, then play.');this.playing=it.name;return{url:null,simulated:true}}
+  async stopPlay(){this.playing=null;for(const j of this.jobs)if(j.status==='waiting'){j.status='queued';j.note=''}return{ok:true}}
+  async settings(s){if(s.folder)this.folder=s.folder;return{settings:{folder:this.folder}}}
+}
+function demoData(){
+  const mv=[['The Long Road Home','Drama',2021],['Midnight Harbor','Action',2023],['Desert Bloom','Documentary',2019],['City of Glass','Action',2022],['Northern Lights','Family',2020],['The Last Orchard','Drama',2018],['Paper Kites','Family',2024],['Silent Engines','Action',2017],['Blue Cedar','Documentary',2022],['Echoes of Byblos','Documentary',2023],
+    ['الرحلة الأخيرة','Arabic Movies',2022],['بيت من ورق','Arabic Movies',2020],['ليالي بيروت','Arabic Movies',2023],['صيف في بعلبك','Arabic Movies',2021],['ظل الأرز','Arabic Movies',2019],['المدينة الصامتة','Arabic Movies',2024],['حكاية بحر','Arabic Movies',2018],['طريق الحرير','Arabic Movies',2016],
+    ['Copper Sky','Action',2024],['The Quiet Valley','Drama',2015],['Orbit Nine','Action',2025],['Little Lantern','Family',2023]];
+  const items=mv.map(([n,c,y],i)=>({id:'m-'+(1001+i),type:'movie',name:n,cat:c,year:y,ext:i%3?'mp4':'mkv',url:`http://demo.invalid:8080/movie/demo_user/demo_pass/${1001+i}.${i%3?'mp4':'mkv'}`}));
+  const sr=[['Harbor Station','Drama Series',3,8],['Cedar Valley','Drama Series',2,6],['الغريب','Arabic Series',2,10],['عائلة الحاج','Arabic Series',1,12],['Kitchen Diaries','Lifestyle',2,5],['Night Shift','Drama Series',1,8]];
+  const seasons={};let eid=5000;
+  sr.forEach(([n,c,ns,ne],i)=>{const id='s-'+(201+i);items.push({id,type:'series',name:n,cat:c,year:2019+i});
+    seasons[id]=Array.from({length:ns},(_,s)=>({season:s+1,episodes:Array.from({length:ne},(_,e)=>{eid++;const ar=RE_AR.test(n);
+      return{id:'e-'+eid,type:'episode',name:ar?`الحلقة ${e+1}`:`Episode ${e+1}`,season:s+1,episode:e+1,series:n,cat:c,ext:'mp4',url:`http://demo.invalid:8080/series/demo_user/demo_pass/${eid}.mp4`}})}))});
+  ['News 24','Sports One','Cartoon Plus','Documentary HD','قناة الأخبار','دراما الشرق','Music Hits','رياضة ١','Cinema Classic','Kids Junior'].forEach((n,i)=>items.push({id:'l-'+(301+i),type:'live',name:n,cat:RE_AR.test(n)?'Arabic Live':['News','Sports','Kids','Documentary'][i%4],ext:'ts',url:`http://demo.invalid:8080/live/demo_user/demo_pass/${301+i}.ts`}));
+  return{items,seasons};
+}
+
+// ---------- App state ----------
+const S={be:null,companion:null,ctype:'demo',items:[],cats:[],type:'all',q:'',cat:'',sel:new Set(),open:new Set(),seasons:{},shown:200,connected:false,caps:{},poll:null,lastState:null,playUrl:null,playId:null};
+const isCompanionHost=/^(127\.0\.0\.1|localhost)$/.test(location.hostname)&&location.protocol==='http:';
+const msg=(el,text,kind)=>{el.innerHTML=text?`<div class="note ${kind||''}">${esc(text)}</div>`:''};
+const act=(t,k)=>{const e=$('#actMsg');e.textContent=t||'';e.style.color=k==='err'?'var(--red)':''};
+
+function setConnTab(t,clear=true){S.ctype=t;$$('#connTabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.t===t));
+  $$('#connForm [data-for]').forEach(d=>d.hidden=!d.dataset.for.split(' ').includes(t));
+  const net=t==='xtream'||t==='m3u_url';$('#btnTest').hidden=!(net&&!S.companion);$('#btnConnect').disabled=net&&!S.companion;
+  $('#saveRow').hidden=!(net&&S.companion);
+  if(net&&!S.companion)msg($('#connMsg'),'This page runs inside the Claude artifact sandbox, which blocks requests to other servers. To connect to Xtream or an M3U URL, run the companion app and use the interface it opens. “Test browser access” checks this for your server without sending credentials.','wrn');
+  else if(clear)msg($('#connMsg'),'')}
+
+function renderCaps(){const c=S.caps,li=(ok,t)=>`<li style="color:${ok?'var(--ok)':'var(--mute)'}">${ok?'✓':'✕'} ${esc(t)}</li>`;
+  $('#caps').innerHTML=S.companion?[li(1,'Xtream Codes and M3U URL connections, via the companion'),li(1,'Strict one connection: preview is blocked while downloading, downloads wait while previewing'),li(1,'Downloads: one at a time, in order, resumable'),li(1,'Playback in the browser: MP4 directly'),li(c.ffmpeg,'TS / MKV / live in the browser'+(c.ffmpeg?' (ffmpeg found)':' (install ffmpeg for this)')),li(c.vlc,'VLC detected'+(c.vlc?'':' (install VLC for TS/MKV playback)')),li(c.afterQueue,'Sleep after queue'+(c.afterQueue?(S.lastCaps?.after_actions?.includes('shutdown')?' / shutdown':' (Mac: sleep only)'):' (Windows and Mac)')),li(S.lastCaps?.secure_storage,'Saved servers with encrypted passwords'+(S.lastCaps?.secure_storage?' ('+(S.lastCaps.secure_kind||'secure storage')+')':' (not available on this computer)'))].join('')
+  :[li(1,'Demo catalogue: browse, search, series, queue (simulated, same one-connection rules)'),li(1,'Open a local M3U file: browse, search, copy links, CSV'),li(0,'Xtream / M3U URL: blocked by the sandbox, so use the companion'),li(0,'Real downloads and playback: these need the companion'),li(0,'Saved profiles: not stored in this page')].join('')}
+
+function typeCounts(){const c={all:0,movie:0,series:0,live:0};for(const it of S.items){c.all++;c[it.type]=(c[it.type]||0)+1}return c}
+function renderTypeTabs(){const c=typeCounts(),L=[['all','All'],['movie','Movies'],['series','Series'],['live','Live TV']];
+  $('#typeTabs').innerHTML=L.map(([k,n])=>`<button role="tab" data-k="${k}" aria-selected="${S.type===k}">${n} <span class="mute">${c[k]||0}</span></button>`).join('')}
+function renderCats(){const cats=[...new Set(S.cats.filter(c=>S.type==='all'||c.type===S.type).map(c=>c.name))].sort((a,b)=>a.localeCompare(b));
+  if(S.cat&&!cats.includes(S.cat))S.cat='';$('#cat').innerHTML=`<option value="">All categories (${cats.length})</option>`+cats.map(c=>`<option ${c===S.cat?'selected':''} value="${esc(c)}">${esc(c)}</option>`).join('')}
+function filtered(){const q=norm(S.q),parts=q?q.split(' '):[];return S.items.filter(it=>(S.type==='all'||it.type===S.type)&&(!S.cat||it.cat===S.cat)&&(!parts.length||parts.every(p=>(it._n??=norm(it.name+' '+it.cat)).includes(p))))}
+function render(){
+  const list=filtered(),rows=[];S.view=list;
+  for(const it of list.slice(0,S.shown)){
+    const isS=it.type==='series',o=S.open.has(it.id);
+    rows.push(`<tr class="${S.sel.has(it.id)?'sel':''}"><td class="cb"><input type="checkbox" data-id="${esc(it.id)}" ${S.sel.has(it.id)?'checked':''} aria-label="Select"></td><td dir="auto">${isS?`<button class="exp" data-exp="${esc(it.id)}" aria-expanded="${o}" aria-label="Show seasons">${o?'▾':'▸'}</button>`:(S.caps.play?`<button class="exp pl" data-play="${esc(it.id)}" aria-label="Play" title="Play">▶</button>`:'')}${esc(it.name)}</td><td><span class="tag ${it.type}">${it.type==='movie'?'Movie':it.type==='series'?'Series':'Live'}</span></td><td dir="auto">${esc(it.cat)}</td><td class="num">${esc(it.year||'')}</td><td>${esc(isS?'':(it.ext||'').toUpperCase())}</td></tr>`);
+    if(isS&&o){const ss=S.seasons[it.id];
+      if(ss==='loading')rows.push(`<tr class="season"><td></td><td colspan="5">Loading seasons…</td></tr>`);
+      else if(typeof ss==='string')rows.push(`<tr class="season"><td></td><td colspan="5" style="color:var(--red)">${esc(ss)}</td></tr>`);
+      else if(ss&&!ss.length)rows.push(`<tr class="season"><td></td><td colspan="5">No episodes listed by the server.</td></tr>`);
+      else for(const s of ss||[]){const all=s.episodes.every(e=>S.sel.has(e.id));
+        rows.push(`<tr class="season"><td class="cb"><input type="checkbox" data-season="${esc(it.id)}|${s.season}" ${all?'checked':''} aria-label="Select season"></td><td colspan="5">Season ${s.season} <span class="mute small">· ${s.episodes.length} episode${s.episodes.length===1?'':'s'}</span></td></tr>`);
+        for(const e of s.episodes)rows.push(`<tr class="ep ${S.sel.has(e.id)?'sel':''}"><td class="cb"><input type="checkbox" data-id="${esc(e.id)}" ${S.sel.has(e.id)?'checked':''} aria-label="Select episode"></td><td dir="auto">${S.caps.play?`<button class="exp pl" data-play="${esc(e.id)}" aria-label="Play episode" title="Play">▶</button>`:''}<span class="mute">E${String(e.episode).padStart(2,'0')}</span> ${esc(e.name)}</td><td><span class="tag episode">Episode</span></td><td dir="auto">${esc(it.cat)}</td><td></td><td>${esc((e.ext||'').toUpperCase())}</td></tr>`)}}
+  }
+  $('#tb').innerHTML=rows.join('');
+  if(list.length>S.shown)$('#tb').insertAdjacentHTML('beforeend',`<tr><td colspan="6"><button class="more" id="more">Show more (${list.length-S.shown} remaining)</button></td></tr>`);
+  const em=$('#empty');em.hidden=!!list.length;em.textContent=!S.connected?'Not connected. Pick a connection method on the left.':'No titles match this search and filter.';
+  updateSel()}
+function updateSel(){const n=S.sel.size;$('#selCount').textContent=n+' selected';
+  const c=S.caps,has=n>0;$('#btnQueue').disabled=!has||!c.download;$('#btnPlay').disabled=n!==1||!c.play;$('#btnCopy').disabled=!has;$('#btnCopyLocal').hidden=!c.localLinks;$('#btnCopyLocal').disabled=!has;$('#btnClear').disabled=!has;$('#btnCsv').disabled=!S.connected;
+  $('#btnQueue').title=c.download?'':'Downloads need the companion app';$('#btnPlay').title=c.play?'':'Playback needs the companion app'}
+
+function findLocal(id){for(const it of S.items)if(it.id===id)return it;for(const ss of Object.values(S.seasons))if(Array.isArray(ss))for(const s of ss)for(const e of s.episodes)if(e.id===id)return{...e,cat:e.cat}}
+async function loadSeries(id){if(Array.isArray(S.seasons[id]))return S.seasons[id];S.seasons[id]='loading';render();
+  try{S.seasons[id]=await S.be.series(id)}catch(e){S.seasons[id]='Could not load episodes: '+e.message}render();return S.seasons[id]}
+// Expand the selection into ordered playable ids (series → all episodes, in season/episode order)
+async function expandSel(){const out=[];
+  for(const it of S.items){if(!S.sel.has(it.id))continue;
+    if(it.type==='series'){const ss=await loadSeries(it.id);if(Array.isArray(ss))for(const s of ss)for(const e of s.episodes)out.push(e.id)}else out.push(it.id)}
+  for(const[sid,ss]of Object.entries(S.seasons))if(Array.isArray(ss)&&!S.sel.has(sid))for(const s of ss)for(const e of s.episodes)if(S.sel.has(e.id))out.push(e.id);
+  return[...new Set(out)]}
+
+async function copyText(t){try{await navigator.clipboard.writeText(t);return true}catch{const a=document.createElement('textarea');a.value=t;document.body.append(a);a.select();let ok=false;try{ok=document.execCommand('copy')}catch{}a.remove();return ok}}
+
+async function doConnect(e){e?.preventDefault();const t=S.ctype;msg($('#connMsg'),'');
+  let p;
+  if(t==='xtream')p={type:'xtream',server:$('#fServer').value.trim(),username:$('#fUser').value.trim(),password:$('#fPass').value};
+  else if(t==='m3u_url')p={type:'m3u_url',url:$('#fM3u').value.trim()};
+  else if(t==='m3u_file'){const f=$('#fFile').files[0];if(!f)return msg($('#connMsg'),'Choose an .m3u file first.','err');if(f.size>150*1048576)return msg($('#connMsg'),'File is larger than 150 MB.','err');p={type:'m3u_text',text:await f.text(),name:f.name}}
+  else p={type:'demo'};
+  const be=(t==='demo'||!S.companion)?new LocalBackend():S.companion;
+  if(S.be&&S.be!==be)try{await S.be.disconnect()}catch{}
+  S.be=be;$('#btnConnect').disabled=true;setConn('busy','Connecting…');
+  try{const r=await be.connect(p);
+    if(S.companion&&(t==='xtream'||t==='m3u_url')&&$('#fRemember').checked){let nm=$('#fSaveName').value.trim();if(!nm){try{const u=new URL(/^https?:/i.test(p.server||p.url)?(p.server||p.url):'http://'+p.server);nm=u.hostname+(p.username?' · '+p.username:'')}catch{nm='Server'}}
+      try{const s=await S.companion.saveProfile({...p,name:nm});msg($('#connMsg'),s.secret_saved?`Saved as “${nm}”. Next time, just press Connect next to it.`:`Saved “${nm}” without the password (secure storage is not available here).`,s.secret_saved?'okk':'wrn');$('#fSaveName').value='';loadProfiles()}catch(x){msg($('#connMsg'),'Connected, but the server was not saved: '+x.message,'wrn')}}
+    $('#fPass').value='';
+    await afterConnect(r.info)}
+  catch(x){setConn(false);msg($('#connMsg'),x.message,'err');S.connected=false}
+  finally{$('#btnConnect').disabled=false;setConnTab(S.ctype,false)}}
+async function afterConnect(info){
+  const c=await S.be.catalog();S.items=c.items;S.cats=c.categories;S.sel.clear();S.open.clear();S.seasons={};S.shown=200;S.type='all';S.cat='';
+  if(S.be.kind==='local'&&S.be.seasons)for(const[k,v]of Object.entries(S.be.seasons))if(S.be.mode==='file')S.seasons[k]=v.map(s=>({season:s.season,episodes:s.episodes.map(({url,...e})=>e)}));
+  S.connected=true;S.caps=S.be.caps(S.lastCaps);renderInfo(info);setConn(true,(info?.type||'Connected')+' · '+S.items.length.toLocaleString()+' titles');
+  $('#modeBadge').textContent=S.companion?'Companion · real connections':(S.be.mode==='demo'?'Demo · simulated, no network':'Local file · browse only');
+  renderTypeTabs();renderCats();render();renderCaps()}
+function setConn(on,text){$('#connDot').className='dot'+(on===true?' on':'');$('#connDot').style.background=on===true?'var(--ok)':on==='busy'?'var(--warn)':'';$('#connText').textContent=text||(on?'Connected':'Not connected')}
+function renderInfo(i){if(!i){$('#info').innerHTML='Connect to see account status, expiry and connection limits.';return}
+  const r=[['Type',i.type],['Server',i.server],['Status',i.status],['Expires',i.expiry],['Trial',i.trial==null?null:i.trial?'Yes':'No'],['Connections',i.max_connections!=null?`${i.active_connections??'?'} active / ${i.max_connections} max`:null],['Formats',(i.formats||[]).join(', ')||null],['Server time zone',i.server_timezone],['Stream access',i.stream_method]].filter(x=>x[1]!=null&&x[1]!=='');
+  $('#info').innerHTML=`<dl>${r.map(([k,v])=>`<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>`+(i.note?`<div class="note">${esc(i.note)}</div>`:'')+(i.max_connections!=null&&S.companion?`<div class="note">“Active” is the count the server reported at login, so it includes this app's own request.</div>`:'')}
+
+async function doDisconnect(){if(!S.be)return;try{await S.be.disconnect()}catch(x){msg($('#connMsg'),x.message,'err')}
+  S.connected=false;S.items=[];S.cats=[];S.sel.clear();S.seasons={};S.caps=S.companion?{}:{};renderInfo(null);setConn(false);renderTypeTabs();renderCats();render();
+  $('#modeBadge').textContent=S.companion?'Companion · not connected':'Artifact · not connected'}
+
+async function loadProfiles(){const el=$('#profiles');
+  if(!S.companion){el.innerHTML='Saved servers are kept by the IPTV Explorer app on your computer (passwords encrypted). This page never stores credentials.';return}
+  try{const r=await S.companion.profiles();
+    el.innerHTML=(r.secure?`<div class="mute" style="margin-bottom:6px">Passwords are stored encrypted (${esc(r.secure_kind||'secure storage')}).</div>`:'<div class="note wrn">Secure storage is not available on this system: servers are saved without passwords.</div>')+(r.profiles.length?r.profiles.map(p=>`<div class="row" style="justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line)"><span dir="auto"><b>${esc(p.name)}</b><br><span class="mute">${esc(p.type==='xtream'?'Xtream':'M3U')} · ${esc(p.server)}${p.username?' · '+esc(p.username):''}${p.has_secret?'':' · no password'}</span></span><span class="row"><button data-pconn="${esc(p.name)}">Connect</button><button data-pdel="${esc(p.name)}" aria-label="Delete profile">✕</button></span></div>`).join(''):'<span>No saved servers yet. Connect once with “Remember this server” ticked.</span>')}
+  catch(x){el.textContent='Could not load profiles: '+x.message}}
+
+// ---------- downloads / state polling ----------
+function renderState(st){S.lastState=st;if(st.update)renderUpdate(st.update);{let ch=false;for(const j of st.queue?.jobs||[])if(j.status==='done'&&S.sel.delete(j.item_id))ch=true;if(ch)render()}if(st.info&&st.info.stream_method!==S.lastMethod){S.lastMethod=st.info.stream_method;renderInfo(st.info)}
+  const g=st.gate||{},h=g.holder,open=g.open||0;$('#lampNum').textContent=open+'/1';$('#lampDot').className='dot'+(open?' on':'');
+  $('#lampWhat').textContent=h?`${h.kind==='api'?'catalog request':h.kind==='play'?'playback':'download'}: ${h.label}`.slice(0,70)+(g.max_open>1?' · WARNING: max '+g.max_open:''):(st.player?.active?'playback session (idle)':'idle');
+  const jobs=st.queue?.jobs||[];$('#qEmpty').hidden=!!jobs.length;
+  const sum={};for(const j of jobs)sum[j.status]=(sum[j.status]||0)+1;
+  $('#qSummary').textContent=jobs.length?Object.entries(sum).map(([k,v])=>v+' '+k).join(' · ')+(st.queue.running?'':' · queue paused'):'';
+  $('#qb').innerHTML=jobs.map((j,i)=>{const pct=j.size?Math.min(100,j.done/j.size*100):0,a=[];
+    if(['downloading','connecting','queued','waiting'].includes(j.status))a.push(['pause','Pause']);
+    if(j.status==='paused')a.push(['resume','Resume']);if(j.status==='error')a.push(['retry','Retry']);
+    if(S.caps.localPreview&&j.done>0)a.push(['preview','Preview']);if(['paused','error','done'].includes(j.status))a.push(['redownload','Redownload']);a.push(['remove','Remove']);
+    return`<tr data-row="${j.id}" data-done="${j.done>0?1:0}"><td class="num">${i+1}</td><td dir="auto" style="max-width:340px"><div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(j.file)}">${esc(j.file)}</div>${j.error?`<div class="small" style="color:var(--red)">${esc(j.error)}</div>`:j.note?`<div class="small mute">${esc(j.note)}</div>`:''}</td><td><span class="st ${j.status}">${esc(j.status)}</span></td><td><div class="bar"><i style="width:${pct.toFixed(1)}%"></i></div><span class="small mute">${pct.toFixed(1)}%</span></td><td class="num">${fmtB(j.done)} / ${fmtB(j.size)}</td><td class="num">${j.speed?fmtB(j.speed)+'/s':'—'}</td><td class="num">${fmtT(j.eta)}</td><td class="num">${j.connections??0}</td><td><div class="acts">${a.map(([k,n])=>`<button data-job="${j.id}" data-act="${k}">${n}</button>`).join('')}</div></td></tr>`}).join('');
+  const s=st.settings||{};if(document.activeElement!==$('#fFolder')&&s.folder)$('#fFolder').value=s.folder;if(s.after_queue&&document.activeElement!==$('#fAfter'))$('#fAfter').value=s.after_queue;
+  const p=st.player||{};if(!p.active&&!$('#player').hidden&&S.playId){closePlayer(false)}$('#pState').textContent=S.play?.local?'Offline preview, no connection used':p.active?'Connection held by playback':'';
+  if(st.caps){S.lastCaps=st.caps;S.caps=S.be?.caps(st.caps)||S.caps}
+  const c=S.caps;$('#fAfter').disabled=!c.afterQueue;$('#fAfter').title=c.afterQueue?'':'Only available with the companion on Windows or Mac';for(const o of $('#fAfter').options)if(o.value!=='none')o.disabled=!(S.lastCaps?.after_actions||[]).includes(o.value);$('#btnFolderPick').disabled=!c.picker;$('#btnFolderSave').disabled=!c.folder;$('#fFolder').disabled=!c.folder}
+async function poll(){if(!S.be)return;try{renderState(await S.be.state())}catch(x){$('#lampWhat').textContent='companion not reachable: '+x.message}}
+
+// ---------- player ----------
+let anim=null,mse=null,mp=null,seekTimer=null;
+const clock=x=>{x=Math.max(0,Math.floor(x||0));const h=Math.floor(x/3600),m=Math.floor(x%3600/60),sec=String(x%60).padStart(2,'0');return h?`${h}:${String(m).padStart(2,'0')}:${sec}`:`${m}:${sec}`};
+function pnote(text,kind){const pm=$('#pMsg');pm.hidden=!text;pm.className='note '+(kind||'');pm.textContent=text||''}
+function stopEngines(){if(mse){try{mse.ctrl.abort()}catch{}mse=null}if(mp){try{mp.destroy()}catch{}mp=null}clearInterval(seekTimer);$('#pSeekRow').hidden=true;
+  const v=$('#pVideo');v.onerror=null;v.oncanplay=null;v.pause();v.removeAttribute('src');v.load()}
+async function openPlayer(id,external){const it=findLocal(id);$('#player').hidden=false;$('#pTitle').textContent=it?.name||'Player';pnote('');
+  try{const r=await S.be.play(id,external);S.playId=id;S.playUrl=r.url;
+    if(r.simulated){stopEngines();$('#pVideo').hidden=true;$('#pCanvas').hidden=false;drawDemo(it?.name||'');pnote('Demo: no real video. The single connection is now held by “playback”, so the download queue waits until you stop.','wrn');$('#pVlc').disabled=true;$('#pCopy').disabled=true;return}
+    $('#pVlc').disabled=!S.caps.vlc;$('#pCopy').disabled=false;
+    if(r.launched){stopEngines();pnote('Opened in VLC through the companion. Downloads are paused until you press Stop.','okk');$('#pVideo').hidden=true;$('#pCanvas').hidden=true;return}
+    const ext=(it?.ext||'').toLowerCase(),live=!!r.live;
+    S.play={id,url:r.url,remux:r.remux_url,live,ext,name:it?.name||''};
+    $('#pCanvas').hidden=true;$('#pVideo').hidden=false;
+    const fallback=()=>{if(S.play?.id!==id)return;if(r.remux_url)return playMse(0,false);if(ext==='ts'||live)return playMpegts(r.url,live);
+      pnote('This browser cannot play '+(ext||'this format').toUpperCase()+' directly. Install ffmpeg (see README) so the companion can convert it, or use “Open in VLC”.','err')};
+    if(['mp4','m4v','webm','mov'].includes(ext)&&!live)playDirect(r.url,fallback);else fallback()}
+  catch(x){pnote(x.message,'err')}}
+function playDirect(url,onFail){stopEngines();const v=$('#pVideo');let ok=false;
+  v.onerror=()=>{if(!ok){pnote('Direct playback failed; trying conversion…','wrn');onFail()}};
+  v.oncanplay=()=>{ok=true;pnote('')};v.src=url;v.play().catch(()=>{})}
+function boxEnd(b){let o=0;const dv=new DataView(b.buffer,b.byteOffset,b.byteLength);
+  while(o+8<=b.length){let size=dv.getUint32(o);const type=String.fromCharCode(b[o+4],b[o+5],b[o+6],b[o+7]);
+    if(size===1){if(o+16>b.length)return-1;size=dv.getUint32(o+8)*4294967296+dv.getUint32(o+12)}
+    if(size<8||o+size>b.length)return-1;if(type==='moov')return o+size;o+=size}return-1}
+function findBox(b,name){const c=[...name].map(x=>x.charCodeAt(0));for(let i=0;i+4<=b.length;i++)if(b[i]===c[0]&&b[i+1]===c[1]&&b[i+2]===c[2]&&b[i+3]===c[3])return i;return-1}
+function codecsOf(init){const h=n=>n.toString(16).padStart(2,'0');let v=null,needTx=false;const a=findBox(init,'mp4a')>=0?'mp4a.40.2':null;
+  let i=findBox(init,'avcC');if(i>=0)v='avc1.'+h(init[i+5])+h(init[i+6])+h(init[i+7]);
+  else if(findBox(init,'hvcC')>=0)v=(findBox(init,'hev1')>=0?'hev1':'hvc1')+'.1.6.L120.90';
+  else if(findBox(init,'vp09')>=0)v='vp09.00.31.08';else if(findBox(init,'av01')>=0)v='av01.0.08M.08';
+  else if(findBox(init,'mp4v')>=0||findBox(init,'avc1')<0&&findBox(init,'vide')>=0)needTx=true;
+  return{v,a,needTx}}
+async function playMse(t,tx){stopEngines();const v=$('#pVideo'),MS=window.ManagedMediaSource||window.MediaSource;
+  if(!MS)return pnote('This browser has no Media Source support. Use “Open in VLC”.','err');
+  const ms=new MS(),ctrl=new AbortController(),me={ctrl,offset:t,tx};mse=me;
+  v.disableRemotePlayback=true;v.src=URL.createObjectURL(ms);v.oncanplay=()=>v.play().catch(()=>{});
+  pnote(tx?'Re-encoding video for the browser (this format needs it)…':(S.play.live?'Connecting to live channel…':'Preparing stream…'));
+  await new Promise(r=>ms.addEventListener('sourceopen',r,{once:true}));
+  let resp;try{resp=await fetch(S.play.remux+'?t='+Math.round(t)+(tx?'&tx=1':''),{signal:ctrl.signal,cache:'no-store'})}catch(x){if(mse===me)pnote('Stream failed: '+x.message,'err');return}
+  if(!resp.ok){const j=await resp.json().catch(()=>({}));if(mse===me)pnote(j.error||('HTTP '+resp.status),'err');return}
+  const rd=resp.body.getReader();let buf=new Uint8Array(0),sb=null,q=[],done=false;
+  const pump=()=>{if(!sb||sb.updating||mse!==me||ms.readyState!=='open')return;
+    try{if(v.buffered.length&&v.currentTime-v.buffered.start(0)>90){sb.remove(v.buffered.start(0),v.currentTime-30);return}}catch{}
+    if(q.length){const ch=q.shift();try{sb.appendBuffer(ch)}catch(x){if(x.name==='QuotaExceededError')q.unshift(ch);else pnote('Playback error: '+x.message,'err')}}
+    else if(done){try{ms.endOfStream()}catch{}}};
+  if(!S.play.live)showSeek();
+  while(mse===me){let r;try{r=await rd.read()}catch{break}
+    if(r.done){done=true;pump();break}
+    if(!sb){const nb=new Uint8Array(buf.length+r.value.length);nb.set(buf);nb.set(r.value,buf.length);buf=nb;
+      const end=boxEnd(buf);if(end<0){if(buf.length>8e6){pnote('Unexpected stream format.','err');break}continue}
+      const c=codecsOf(buf.subarray(0,end));
+      if(c.needTx&&!tx){ctrl.abort();return playMse(t,true)}
+      const mime=`video/mp4; codecs="${[c.v,c.a].filter(Boolean).join(', ')}"`;
+      if(!MS.isTypeSupported(mime)){ctrl.abort();if(!tx&&c.v)return playMse(t,true);return pnote('This browser cannot decode '+mime+'. Use “Open in VLC”.','err')}
+      sb=ms.addSourceBuffer(mime);sb.addEventListener('updateend',pump);q.push(buf);buf=null;pnote(tx?'Playing (video re-encoded by ffmpeg).':'');pump();continue}
+    q.push(r.value);pump();
+    while(mse===me&&v.buffered.length&&v.buffered.end(v.buffered.length-1)-v.currentTime>45)await sleep(400)}}
+function showSeek(){const row=$('#pSeekRow'),sk=$('#pSeek'),v=$('#pVideo');clearInterval(seekTimer);
+  seekTimer=setInterval(()=>{const pl=S.lastState?.player||{},d=S.play?.local?pl.local_duration:pl.duration;if(!mse||!d){row.hidden=true;return}row.hidden=false;sk.max=Math.floor(d);
+    if(document.activeElement!==sk)sk.value=Math.floor(mse.offset+v.currentTime);$('#pPos').textContent=clock(mse.offset+v.currentTime);$('#pDur').textContent=clock(d)},500)}
+function loadScript(src){return new Promise((ok,no)=>{const e=document.createElement('script');e.src=src;e.onload=ok;e.onerror=()=>no(new Error('could not load '+src));document.head.append(e)})}
+async function playMpegts(url,live){stopEngines();const v=$('#pVideo');pnote('Loading the TS player…');
+  try{if(!window.mpegts)await loadScript('https://cdn.jsdelivr.net/npm/mpegts.js@1.7.3/dist/mpegts.js')}
+  catch{return pnote('Could not load the TS player library (no internet?). Install ffmpeg so the companion can convert TS, or use “Open in VLC”.','err')}
+  if(!mpegts.isSupported())return pnote('This browser cannot play TS. Install ffmpeg or use “Open in VLC”.','err');
+  mp=mpegts.createPlayer({type:'mpegts',isLive:live,url},{enableWorker:true,liveBufferLatencyChasing:live,lazyLoad:false});
+  mp.attachMediaElement(v);mp.load();const pr=mp.play();if(pr&&pr.catch)pr.catch(()=>{});
+  mp.on(mpegts.Events.ERROR,(type,detail)=>pnote('TS player error ('+type+': '+detail+'). Installing ffmpeg gives wider format support; VLC plays everything.','err'));
+  pnote('Playing TS in the browser (mpegts.js). If there is no sound, the audio format needs ffmpeg or VLC.','wrn')}
+{const pl=$('#player');let d=null;
+  $('#pHead').addEventListener('pointerdown',e=>{const r=pl.getBoundingClientRect();d={x:e.clientX-r.left,y:e.clientY-r.top};$('#pHead').setPointerCapture(e.pointerId)});
+  $('#pHead').addEventListener('pointermove',e=>{if(!d)return;const w=pl.offsetWidth,h=pl.offsetHeight;
+    pl.style.left=Math.min(innerWidth-w,Math.max(0,e.clientX-d.x))+'px';pl.style.top=Math.min(innerHeight-h,Math.max(0,e.clientY-d.y))+'px';pl.style.right='auto';pl.style.bottom='auto'});
+  $('#pHead').addEventListener('pointerup',()=>d=null)}
+$('#pSeek').addEventListener('change',e=>{if(mse)playMse(+e.target.value,mse.tx)});
+async function closePlayer(callStop=true){const wasLocal=S.play?.local;stopEngines();cancelAnimationFrame(anim);$('#player').hidden=true;S.playId=null;S.play=null;
+  if(callStop)try{wasLocal?await S.be.localStop():await S.be.stopPlay()}catch{}poll()}
+async function openLocal(jobId){$('#ctx').hidden=true;if(!S.be?.localPreview)return act('Preview of downloads needs the companion app.','err');
+  try{if(S.play&&!S.play.local&&S.lastState?.player?.active)await closePlayer(true);
+    const r=await S.be.localPreview(jobId);$('#player').hidden=false;$('#pTitle').textContent=r.name;$('#pCanvas').hidden=true;$('#pVideo').hidden=false;
+    $('#pVlc').disabled=true;$('#pCopy').disabled=true;S.playId=null;S.playUrl=null;
+    S.play={id:'job'+jobId,url:r.url,remux:r.remux_url,live:false,ext:r.ext,name:r.name,local:true};
+    const info=r.complete?'Playing the downloaded file from your disk (no server connection).':`Previewing the ${fmtB(r.bytes)} downloaded so far, from your disk (no server connection). The download keeps going.`;
+    const fallback=()=>{if(r.remux_url)return playMse(0,false).then(()=>{if(!$('#pMsg').classList.contains('err'))pnote(info,'okk')});if(r.ext==='ts')return playMpegts(r.url,false);
+      pnote('This format needs ffmpeg for preview (see README), or open the file in VLC from your download folder.','err')};
+    if(['mp4','m4v','webm','mov'].includes(r.ext))playDirect(r.url,fallback);else fallback();
+    setTimeout(()=>{if(S.play?.local&&!$('#pMsg').classList.contains('err'))pnote(info,'okk')},1500)}
+  catch(x){act(x.message,'err')}}
+$('#qb').addEventListener('contextmenu',e=>{const tr=e.target.closest('tr[data-row]');if(!tr||!S.caps.localPreview)return;e.preventDefault();const m=$('#ctx');m.dataset.job=tr.dataset.row;
+  $('#ctxPreview').disabled=tr.dataset.done!=='1';$('#ctxPreview').textContent=tr.dataset.done==='1'?'▶ Preview downloaded part':'Nothing downloaded yet';m.hidden=false;
+  m.style.left=Math.min(e.clientX,innerWidth-240)+'px';m.style.top=Math.min(e.clientY,innerHeight-100)+'px';$('#ctxPreview').focus()});
+$('#ctxPreview').addEventListener('click',()=>openLocal(+$('#ctx').dataset.job));
+$('#ctxPause').addEventListener('click',async()=>{const m=$('#ctx');m.hidden=true;const j=(S.lastState?.queue?.jobs||[]).find(x=>x.id===+m.dataset.job);if(!j)return;
+  try{await S.be.queueAction(j.id,['paused','error'].includes(j.status)?'resume':'pause');poll()}catch(x){act(x.message,'err')}});
+document.addEventListener('click',e=>{if(!e.target.closest('#ctx'))$('#ctx').hidden=true});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')$('#ctx').hidden=true});
+function drawDemo(title){const c=$('#pCanvas'),x=c.getContext('2d');let t=0;cancelAnimationFrame(anim);
+  const f=()=>{t++;x.fillStyle='#101316';x.fillRect(0,0,640,360);const cols=['#d5dbe0','#e8bf1a','#1aa6b8','#2ea84a','#b83ab8','#e8251a','#2a5bd7'];cols.forEach((col,i)=>{x.fillStyle=col;x.fillRect(i*640/7,0,640/7+1,250)});
+    x.fillStyle='#000';x.fillRect(0,250,640,110);x.fillStyle='#fff';x.font='600 20px Inter, sans-serif';x.direction='ltr';x.fillText('DEMO STREAM · simulated',24,290);x.font='16px Inter, "Noto Sans Arabic", sans-serif';x.fillText(title.slice(0,50),24,322);
+    x.fillStyle='#e8251a';x.beginPath();x.arc(610,290,8+2*Math.sin(t/8),0,7);x.fill();anim=requestAnimationFrame(f)};f()}
+
+// ---------- update / quit ----------
+function renderUpdate(u){$('#verTag').hidden=false;$('#verTag').textContent='v'+u.current;const b=$('#btnUpdate');
+  const busy=['checking','downloading','installing','restarting'].includes(u.state);b.disabled=busy;
+  b.textContent=u.state==='available'?'Install update '+(u.latest||''):'Update';
+  $('#updMsg').textContent=u.state==='downloading'?`Downloading update… ${u.progress||0}%`:(['available','installing','restarting','error'].includes(u.state)?u.message:'');
+  if(u.state==='restarting')clearInterval(S.poll)}
+$('#btnUpdate').addEventListener('click',async()=>{const u=S.lastState?.update;try{
+  if(u?.state==='available'){const r=await S.companion.req('/api/update/install',{});renderUpdate(r.update)}
+  else{const r=await S.companion.req('/api/update/check',{});renderUpdate(r.update);if(r.update.state==='uptodate')$('#updMsg').textContent=r.update.message}}catch(x){$('#updMsg').textContent=x.message}});
+$('#btnQuit').addEventListener('click',async()=>{if($('#btnQuit').dataset.armed!=='1'){$('#btnQuit').dataset.armed='1';$('#btnQuit').textContent='Click again to quit';setTimeout(()=>{$('#btnQuit').dataset.armed='';$('#btnQuit').textContent='Quit'},4000);return}
+  try{await S.companion.req('/api/quit',{})}catch{}clearInterval(S.poll);document.body.innerHTML='<div style="padding:40px;font:16px Inter,sans-serif">IPTV Explorer has stopped. Open the app again to continue. You can close this tab.</div>'});
+// ---------- events ----------
+$('#connTabs').addEventListener('click',e=>{const b=e.target.closest('button');if(b)setConnTab(b.dataset.t)});
+$('#connForm').addEventListener('submit',doConnect);
+$('#btnDisconnect').addEventListener('click',doDisconnect);
+$('#btnTest').addEventListener('click',async()=>{const raw=(S.ctype==='xtream'?$('#fServer').value:$('#fM3u').value).trim();if(!raw)return msg($('#connMsg'),'Enter the server or playlist URL first.','err');
+  let u;try{u=new URL(/^https?:\/\//i.test(raw)?raw:'http://'+raw)}catch{return msg($('#connMsg'),'That URL is not valid.','err')}
+  const target=u.origin+'/player_api.php';const lines=[];if(u.protocol==='http:')lines.push('The server uses http://; this page is https://, so browsers block it as mixed content.');
+  try{await fetch(target,{mode:'no-cors',cache:'no-store',credentials:'omit'});lines.unshift('A request reached '+u.host+' (no credentials sent). Reading the answer would still need CORS headers from the server.')}
+  catch(x){lines.unshift('Blocked: the browser refused the request to '+u.host+' ('+(x.message||'network error')+'). This page’s sandbox only allows its own origin, so use the companion app.')}
+  msg($('#connMsg'),lines.join(' '),'wrn')});
+$('#typeTabs').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;S.type=b.dataset.k;S.shown=200;renderTypeTabs();renderCats();render()});
+let qt;$('#q').addEventListener('input',e=>{clearTimeout(qt);qt=setTimeout(()=>{S.q=e.target.value;S.shown=200;render()},150)});
+$('#cat').addEventListener('change',e=>{S.cat=e.target.value;S.shown=200;render()});
+$('#tb').addEventListener('click',async e=>{const pl=e.target.closest('[data-play]');if(pl){openPlayer(pl.dataset.play,false);return}const ex=e.target.closest('[data-exp]');if(ex){const id=ex.dataset.exp;if(S.open.has(id)){S.open.delete(id);render()}else{S.open.add(id);await loadSeries(id);render()}return}
+  if(e.target.id==='more'){S.shown+=300;render()}});
+$('#tb').addEventListener('change',e=>{const cb=e.target;if(cb.dataset.id){cb.checked?S.sel.add(cb.dataset.id):S.sel.delete(cb.dataset.id)}
+  else if(cb.dataset.season){const[sid,sn]=cb.dataset.season.split('|');const s=(S.seasons[sid]||[]).find(x=>String(x.season)===sn);for(const ep of s?.episodes||[])cb.checked?S.sel.add(ep.id):S.sel.delete(ep.id)}render()});
+$('#selAll').addEventListener('change',e=>{for(const it of (S.view||[]).slice(0,S.shown))e.target.checked?S.sel.add(it.id):S.sel.delete(it.id);render()});
+$('#btnClear').addEventListener('click',()=>{S.sel.clear();$('#selAll').checked=false;render()});
+$('#btnQueue').addEventListener('click',async()=>{act('Preparing…');try{const ids=await expandSel();const r=await S.be.queueAdd(ids);for(const i of ids)S.sel.delete(i);for(const i of [...S.sel])if(findLocal(i)?.type==='series')S.sel.delete(i);$('#selAll').checked=false;render();act(`${r.added} added to the queue`+(ids.length-r.added?` (${ids.length-r.added} skipped: already queued or not downloadable, e.g. live TV)`:''));poll()}catch(x){act(x.message,'err')}});
+$('#btnPlay').addEventListener('click',()=>{const id=[...S.sel][0];if(findLocal(id)?.type==='series')return act('Expand the series and pick one episode to play.','err');openPlayer(id,false)});
+$('#btnCopy').addEventListener('click',async()=>{try{const ids=await expandSel();const l=await S.be.links(ids,'original');if(!l.length)return act('No direct links for this selection.','err');
+  const ok=await copyText(l.join('\n'));act(ok?`Copied ${l.length} link${l.length>1?'s':''}. They contain your credentials; a player using them directly is outside this app’s single-connection control.`:'Copy failed: clipboard not available.',ok?'':'err')}catch(x){act(x.message,'err')}});
+$('#btnCopyLocal').addEventListener('click',async()=>{try{const ids=await expandSel();const l=await S.be.links(ids,'local');const ok=await copyText(l.join('\n'));act(ok?`Copied ${l.length} local link${l.length>1?'s':''} (no credentials; work while the companion runs).`:'Copy failed.',ok?'':'err')}catch(x){act(x.message,'err')}});
+$('#btnCsv').addEventListener('click',async()=>{try{const rows=[];const list=S.view||[];
+  const ids=[];for(const it of list){if(it.type!=='series')ids.push(it.id);else if(Array.isArray(S.seasons[it.id]))for(const s of S.seasons[it.id])for(const e of s.episodes)ids.push(e.id)}
+  let links=[];try{links=await S.be.links(ids,'original')}catch{}const lm={};ids.filter(i=>findLocal(i)?.type!=='series').forEach((id,k)=>lm[id]=links[k]);
+  const q=v=>{v=String(v??'');if(/^[=+\-@\t\r]/.test(v))v="'"+v;return/[",\n\r]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
+  rows.push(['Type','Title','Category','Year','Season','Episode','Format','Item ID','Link (credentials removed)'].join(','));
+  const push=(it,e)=>{const x=e||it;rows.push([e?'Episode':it.type==='movie'?'Movie':it.type==='series'?'Series':'Live',e?`${it.name} - ${e.name}`:it.name,it.cat,it.year||'',e?e.season:'',e?e.episode:'',(x.ext||'').toUpperCase(),x.id,lm[x.id]?maskUrl(lm[x.id]):''].map(q).join(','))};
+  for(const it of list){push(it);if(it.type==='series'&&Array.isArray(S.seasons[it.id]))for(const s of S.seasons[it.id])for(const e of s.episodes)push(it,e)}
+  const csv=CH(0xFEFF)+rows.join('\r\n'),name='iptv-results-'+new Date().toLocaleDateString('en-CA')+'.csv';
+  if(S.companion){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),4000);act(`Exported ${rows.length-1} rows.`);return}
+  const dl=await Promise.race([window.claude?.use?.('downloads'),sleep(1500)]).catch(()=>null);
+  if(dl){try{await dl.save({filename:name,data:csv});act(`Saved ${rows.length-1} rows to ${name}.`);return}catch(x){}}
+  const ok=await copyText(csv);act(ok?`File download is not available here, so ${rows.length-1} rows were copied as CSV text to the clipboard.`:'Export failed: neither download nor clipboard is available.',ok?'':'err')}catch(x){act(x.message,'err')}});
+$('#qb').addEventListener('click',async e=>{const b=e.target.closest('[data-act]');if(!b)return;if(b.dataset.act==='preview'){openLocal(+b.dataset.job);return}b.disabled=true;try{await S.be.queueAction(+b.dataset.job,b.dataset.act);if(['resume','retry','redownload'].includes(b.dataset.act)&&S.lastState?.player?.active)act('Queued. It starts after you stop playback (one connection only).')}catch(x){act(x.message,'err')}poll()});
+$('#qPause').addEventListener('click',()=>S.be?.queueAll('pause').then(poll).catch(x=>act(x.message,'err')));
+$('#qResume').addEventListener('click',()=>{S.be?.queueAll('resume').then(()=>{if(S.lastState?.player?.active)act('Downloads queued. They start after you stop playback (one connection only).');poll()}).catch(x=>act(x.message,'err'))});
+$('#qClear').addEventListener('click',()=>S.be?.queueAll('clear_done').then(poll));
+$('#btnFolderSave').addEventListener('click',async()=>{try{await S.be.settings({folder:$('#fFolder').value});act('Download folder set.')}catch(x){act(x.message,'err')}});
+$('#btnFolderPick').addEventListener('click',async()=>{act('A folder dialog opened on your computer (check the taskbar)…');try{const r=await S.be.pickFolder();act(r.cancelled?'No folder chosen.':'Download folder set.');poll()}catch(x){act(x.message,'err')}});
+$('#fAfter').addEventListener('change',async e=>{try{await S.be.settings({after_queue:e.target.value});act(e.target.value==='none'?'No action after the queue.':`Will ${e.target.value==='sleep'?'sleep':'shut down (60 s warning, cancel with “shutdown /a”)'} when the queue finishes.`)}catch(x){e.target.value='none';act(x.message,'err')}});
+$('#pStop').addEventListener('click',()=>closePlayer(true));
+$('#pVlc').addEventListener('click',()=>S.playId&&openPlayer(S.playId,true));
+$('#pCopy').addEventListener('click',async()=>{if(S.playUrl&&await copyText(S.playUrl))$('#pState').textContent='Local link copied (no credentials)'});
+$('#profiles').addEventListener('click',async e=>{const c=e.target.closest('[data-pconn]'),d=e.target.closest('[data-pdel]');
+  if(c){S.be=S.companion;setConn('busy','Connecting…');try{const r=await S.companion.connect({profile:c.dataset.pconn});await afterConnect(r.info)}catch(x){setConn(false);msg($('#connMsg'),x.message,'err')}}
+  if(d){try{await S.companion.deleteProfile(d.dataset.pdel)}catch(x){}loadProfiles()}});
+
+// ---------- start ----------
+(async()=>{
+  if(isCompanionHost){let tok='';const m=location.hash.match(/t=([\w-]+)/);if(m){tok=m[1];try{sessionStorage.setItem('iptvTok',tok)}catch{}history.replaceState(null,'',location.pathname)}else{try{tok=sessionStorage.getItem('iptvTok')||''}catch{}}
+    const be=new CompanionBackend(tok);try{const st=await be.state();S.companion=be;S.be=be;S.lastCaps=st.caps;$('#btnUpdate').hidden=false;$('#btnQuit').hidden=false;$('#modeBadge').textContent='Companion · not connected';
+      if(st.connected){S.be=be;await afterConnect(st.info)}setConnTab('xtream');loadProfiles();renderCaps();S.poll=setInterval(poll,1000);poll();return}
+    catch(x){msg($('#connMsg'),'Companion found, but this page has no valid access token. Open the exact link shown in the companion window. ('+x.message+')','err')}}
+  $('#modeBadge').textContent='Artifact · demo';setConnTab('demo');renderCaps();loadProfiles();
+  await doConnect();S.poll=setInterval(poll,1000);poll();
+})();
+}
+</script>
+</body>
+</html>
