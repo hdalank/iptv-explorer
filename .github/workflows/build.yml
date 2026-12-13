@@ -1,0 +1,125 @@
+# Builds the real apps and publishes them as a GitHub Release whenever VERSION in iptv_companion.py changes.
+# The apps check this repository's latest release at launch and update themselves.
+name: Build apps
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      build: ${{ steps.v.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(python3 -c "import re;print(re.search(r'^VERSION = \"([^\"]+)\"', open('iptv_companion.py').read(), re.M).group(1))")
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          if gh release view "v$V" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 && [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ]; then
+            echo "Release v$V already exists, nothing to build."
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  windows:
+    needs: version
+    if: needs.version.outputs.build == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Draw icons
+        shell: bash
+        run: |
+          python -m pip install pillow
+          python assets/make_icon.py
+      - name: Build IPTV Explorer.exe (no console window)
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "pyinstaller>=6.10,<7" certifi
+          python -m PyInstaller --noconfirm --clean --onefile --noconsole \
+            --name "IPTV Explorer" --icon assets/icon.ico \
+            --add-data "index.html;." --hidden-import certifi iptv_companion.py
+          mv "dist/IPTV Explorer.exe" IPTV-Explorer-Windows.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: IPTV-Explorer-Windows.exe
+
+  macos:
+    needs: version
+    if: needs.version.outputs.build == 'true'
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install python.org Python (universal2, runs on Apple Silicon and Intel)
+        run: |
+          curl -fsSL -o py.pkg https://www.python.org/ftp/python/3.12.8/python-3.12.8-macos11.pkg
+          sudo installer -pkg py.pkg -target /
+          echo "PY=/Library/Frameworks/Python.framework/Versions/3.12/bin/python3" >> "$GITHUB_ENV"
+      - name: Draw icons
+        run: |
+          "$PY" -m pip install pillow
+          "$PY" assets/make_icon.py
+      - name: Build IPTV Explorer.app (universal, no Terminal window)
+        run: |
+          "$PY" -m pip install --upgrade pip
+          "$PY" -m pip install "pyinstaller>=6.10,<7" certifi
+          "$PY" -m PyInstaller --noconfirm --clean --windowed --target-arch universal2 \
+            --name "IPTV Explorer" --icon assets/icon.icns \
+            --osx-bundle-identifier com.hdalank.iptvexplorer \
+            --add-data "index.html:." --hidden-import certifi iptv_companion.py
+          APP="dist/IPTV Explorer.app"
+          PL="$APP/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Add :LSUIElement bool true" "$PL" || /usr/libexec/PlistBuddy -c "Set :LSUIElement true" "$PL"
+          V="${{ needs.version.outputs.version }}"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $V" "$PL" || true
+          codesign --force --deep --sign - "$APP"
+          lipo -archs "$APP/Contents/MacOS/IPTV Explorer"
+          cd dist && ditto -c -k --keepParent "IPTV Explorer.app" ../IPTV-Explorer-Mac.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: IPTV-Explorer-Mac.zip
+
+  release:
+    needs: [version, windows, macos]
+    if: ${{ !cancelled() && needs.version.outputs.build == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V="${{ needs.version.outputs.version }}"
+          cd dist
+          ls -la
+          [ -n "$(ls)" ] || { echo "No apps were built"; exit 1; }
+          sha256sum * > SHA256SUMS.txt
+          NOTES="IPTV Explorer $V
+
+          Windows: download IPTV-Explorer-Windows.exe and double-click it.
+          Mac (Apple Silicon and Intel): download IPTV-Explorer-Mac.zip, unzip, move IPTV Explorer to Applications.
+          Installed apps update themselves at launch, or with the Update button."
+          if gh release view "v$V" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "v$V" * --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "v$V" * --repo "$GITHUB_REPOSITORY" --title "IPTV Explorer $V" --notes "$NOTES" --target "$GITHUB_SHA"
+          fi
